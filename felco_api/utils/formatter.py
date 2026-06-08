@@ -1,0 +1,21 @@
+def format_activity(a: dict) -> dict:
+    return {
+        "id":               a["id"],
+        "planned_hours":    float(a["planned_hours"] or 0),
+        "actual_hours":     float(a["actual_hours"] or 0),
+        "is_planned":       bool(a["is_planned"]),
+        "date":             str(a["date"]),
+        "week_number":      a["week_number"],
+        "project_om_id":    a.get("project_om_id"),
+        "project_om":       a.get("project_om"),
+        "project_devi_id":  a.get("project_devi_id"),
+        "reason_deviation": a.get("reason_deviation"),
+        "remarks":          a.get("remarks"),
+        "created_at":       str(a["created_at"]),
+        "category":         a["category"],
+        "category_id":      a["category_id"],
+        "project":          a["project"],
+        "project_id":       a["project_id"],
+        "activity_task":    a["activity_task"],
+        "task_id":          a["task_id"],
+    }
