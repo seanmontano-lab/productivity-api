@@ -6,7 +6,7 @@ from felco_api.services.activity_service import (
     add_activity_service, edit_activity_service, update_actual_hours_service,
     delete_activity_service, get_all_activities_service, insert_default_entries_service
 )
-from felco_api.models.activity_models import ActivityRequest, ActualHoursRequest
+from felco_api.schemas import ActivityRequest, ActualHoursRequest
 from felco_api.repositories.dashboard_repository import (
     get_categories, get_projects, get_tasks, get_project_om, get_project_devi
 )

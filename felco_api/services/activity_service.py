@@ -3,7 +3,7 @@ from felco_api.repositories.activity_repository import (
     update_actual_hours, delete_activity
 )
 from felco_api.utils.formatter import format_activity
-from felco_api.models.activity_models import ActivityRequest
+from felco_api.schemas import ActivityRequest
 from felco_api.core.database import get_db
 
 
@@ -18,7 +18,7 @@ def add_activity_service(user_id, body: ActivityRequest):
     )
     db.commit()
     
-    new_activity = get_activity_by_id(cursor, new_id)
+    new_activity = get_activity_by_id(cursor, new_id, user_id)
     cursor.close()
     db.close()
     
@@ -36,7 +36,7 @@ def edit_activity_service(user_id, activity_id, body: ActivityRequest):
     )
     db.commit()
     
-    updated = get_activity_by_id(cursor, activity_id)
+    updated = get_activity_by_id(cursor, activity_id, user_id)
     cursor.close()
     db.close()
     
@@ -50,7 +50,7 @@ def update_actual_hours_service(user_id, activity_id, actual_hours):
     update_actual_hours(cursor, activity_id, user_id, actual_hours)
     db.commit()
     
-    updated = get_activity_by_id(cursor, activity_id)
+    updated = get_activity_by_id(cursor, activity_id, user_id)
     cursor.close()
     db.close()
     

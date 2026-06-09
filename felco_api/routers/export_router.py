@@ -9,7 +9,7 @@ from felco_api.services.export_service import (
 )
 from felco_api.services.delete_service import process_delete_background
 from felco_api.background.delete_jobs import start_delete_task, get_delete_progress
-from felco_api.models.activity_models import BatchDeleteRequest
+from felco_api.schemas import BatchDeleteRequest
 
 
 router = APIRouter()
