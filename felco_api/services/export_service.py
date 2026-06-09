@@ -5,23 +5,18 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 from felco_api.repositories.activity_repository import get_all_activities, get_activities_by_week
 from felco_api.repositories.dashboard_repository import get_monthly_summary
 from felco_api.utils.ppt_generator import generate_weekly_pptx
-from felco_api.core.database import get_db
 
 
-def export_activities_csv_service(user_id):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    activities = get_all_activities(cursor, user_id)
-    cursor.close()
-    db.close()
-    
+def export_activities_csv_service(db: Session, user_id):
+    activities = get_all_activities(db, user_id)
+
     output = io.StringIO()
     writer = csv.writer(output)
-    
+
     # Header — matches the import format exactly
     writer.writerow([
         'Month', 'Week No', 'Planned Hours', 'Actual Hours Consumed',
@@ -29,11 +24,11 @@ def export_activities_csv_service(user_id):
         'Project (For O&M)', 'Reason for Deviation (if any)',
         'Remarks (Optional)', 'Date Created'
     ])
-    
+
     for a in activities:
         activity_date = datetime.strptime(str(a['date']), '%Y-%m-%d') if isinstance(a['date'], str) else a['date']
         month_label = activity_date.strftime('%m_%b') if activity_date else ''
-        
+
         # created_at formatting
         created_raw = a.get('created_at', '')
         try:
@@ -41,7 +36,7 @@ def export_activities_csv_service(user_id):
             created_str = created_dt.strftime('%Y-%m-%d')
         except:
             created_str = str(created_raw)[:10] if created_raw else ''
-        
+
         writer.writerow([
             month_label,
             f"Week {a['week_number']}",
@@ -56,7 +51,7 @@ def export_activities_csv_service(user_id):
             a.get('remarks') or '',
             created_str,
         ])
-    
+
     buf = io.BytesIO(output.getvalue().encode('utf-8-sig'))
     now = datetime.now().strftime("%Y%m%d_%H%M%S")
     return StreamingResponse(
@@ -65,22 +60,17 @@ def export_activities_csv_service(user_id):
     )
 
 
-def export_activities_pptx_service(user_id, user_name):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    activities = get_all_activities(cursor, user_id)
-    cursor.close()
-    db.close()
-    
+def export_activities_pptx_service(db: Session, user_id, user_name):
+    activities = get_all_activities(db, user_id)
+
     PRIMARY_NAVY = RGBColor(14, 25, 49)
     ACCENT_ORANGE = RGBColor(238, 167, 48)
     BG_LIGHT = RGBColor(248, 249, 250)
-    
+
     prs = Presentation()
     prs.slide_width = Inches(13.33)
     prs.slide_height = Inches(7.5)
-    
+
     # Title slide
     layout = prs.slide_layouts[6]
     slide = prs.slides.add_slide(layout)
@@ -100,23 +90,23 @@ def export_activities_pptx_service(user_id, user_name):
     p2.font.size = Pt(18)
     p2.font.bold = True
     p2.font.color.rgb = ACCENT_ORANGE
-    
+
     # Split into chunks of 20 per slide
     chunk_size = 20
     chunks = [activities[i:i+chunk_size] for i in range(0, len(activities), chunk_size)]
-    
+
     headers = ['Date', 'Week', 'Category', 'Project', 'Task', 'Status', 'Planned', 'Actual', 'Remarks']
-    
+
     for idx, chunk in enumerate(chunks):
         layout = prs.slide_layouts[6]
         slide = prs.slides.add_slide(layout)
-        
+
         # Orange top bar
         bar = slide.shapes.add_shape(1, 0, 0, prs.slide_width, Inches(0.08))
         bar.fill.solid()
         bar.fill.fore_color.rgb = ACCENT_ORANGE
         bar.line.fill.background()
-        
+
         # Title
         tf = slide.shapes.add_textbox(Inches(0.4), Inches(0.15), Inches(12), Inches(0.5))
         p = tf.text_frame.add_paragraph()
@@ -124,7 +114,7 @@ def export_activities_pptx_service(user_id, user_name):
         p.font.size = Pt(16)
         p.font.bold = True
         p.font.color.rgb = PRIMARY_NAVY
-        
+
         # Table
         row_count = len(chunk) + 1
         col_count = len(headers)
@@ -134,7 +124,7 @@ def export_activities_pptx_service(user_id, user_name):
             Inches(12.5), Inches(0.32 * row_count)
         )
         tbl = tbl_shape.table
-        
+
         # Header row
         for ci, h in enumerate(headers):
             cell = tbl.cell(0, ci)
@@ -146,7 +136,7 @@ def export_activities_pptx_service(user_id, user_name):
                     run.font.color.rgb = RGBColor(255, 255, 255)
                     run.font.bold = True
                     run.font.size = Pt(9)
-        
+
         # Data rows
         for ri, a in enumerate(chunk):
             row_data = [
@@ -169,7 +159,7 @@ def export_activities_pptx_service(user_id, user_name):
                 for para in cell.text_frame.paragraphs:
                     for run in para.runs:
                         run.font.size = Pt(8)
-    
+
     buf = io.BytesIO()
     prs.save(buf)
     buf.seek(0)
@@ -181,20 +171,15 @@ def export_activities_pptx_service(user_id, user_name):
     )
 
 
-def export_weekly_pptx_service(user_id, user_name, week_number):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    activities = get_activities_by_week(cursor, user_id, week_number)
-    cursor.close()
-    db.close()
-    
+def export_weekly_pptx_service(db: Session, user_id, user_name, week_number):
+    activities = get_activities_by_week(db, user_id, week_number)
+
     prs = generate_weekly_pptx(activities, user_name, week_number)
-    
+
     buf = io.BytesIO()
     prs.save(buf)
     buf.seek(0)
-    
+
     now = datetime.now()
     month_year = now.strftime("%B %Y")
     if activities:
@@ -203,8 +188,9 @@ def export_weekly_pptx_service(user_id, user_name, week_number):
             if isinstance(first_date, str):
                 first_date = datetime.strptime(first_date, "%Y-%m-%d")
             month_year = first_date.strftime("%B %Y")
-        except: pass
-    
+        except:
+            pass
+
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -212,14 +198,9 @@ def export_weekly_pptx_service(user_id, user_name, week_number):
     )
 
 
-def export_weekly_csv_service(user_id, week_number):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    activities = get_activities_by_week(cursor, user_id, week_number)
-    cursor.close()
-    db.close()
-    
+def export_weekly_csv_service(db: Session, user_id, week_number):
+    activities = get_activities_by_week(db, user_id, week_number)
+
     # Month/Year Logic
     now = datetime.now()
     month_year = now.strftime("%B %Y")
@@ -229,11 +210,12 @@ def export_weekly_csv_service(user_id, week_number):
             if isinstance(first_date, str):
                 first_date = datetime.strptime(first_date, "%Y-%m-%d")
             month_year = first_date.strftime("%B %Y")
-        except: pass
-    
+        except:
+            pass
+
     output = io.StringIO()
     writer = csv.writer(output)
-    
+
     # Part 1.1
     writer.writerow([f"Part 1.1: Weekly Work Summary (Planned) — {month_year} Week {week_number}"])
     writer.writerow(["Category", "Application/Domain", "Planned Hours", "Actual Hours"])
@@ -245,7 +227,7 @@ def export_weekly_csv_service(user_id, week_number):
         writer.writerow([a["category"], a["activity_task"], f"{ph:.2f}", f"{ah:.2f}"])
     writer.writerow(["TOTAL", "", f"{p_total:.2f}", f"{a_total:.2f}"])
     writer.writerow([])
-    
+
     # Part 1.2
     writer.writerow([f"Part 1.2: Weekly Work Summary (Actual) — {month_year} Week {week_number}"])
     writer.writerow(["Category", "Application/Domain", "Productive Hours", "% of Time"])
@@ -257,7 +239,7 @@ def export_weekly_csv_service(user_id, week_number):
         writer.writerow([a["category"], a["activity_task"], f"{ah:.2f}", f"{pct:.2f}%"])
     writer.writerow(["TOTAL", "", f"{total_act:.2f}", "100.00%"])
     writer.writerow([])
-    
+
     # Part 1.3
     writer.writerow([f"Part 1.3: Weekly Planned vs Actual Analysis — {month_year} Week {week_number}"])
     writer.writerow(["Category", "Application/Domain", "Task/Activity", "Planned/Unplanned", "Planned", "Actual", "Remarks"])
@@ -268,22 +250,17 @@ def export_weekly_csv_service(user_id, week_number):
         a_sum += ah
         writer.writerow([a["category"], a["project"], a["activity_task"], "Planned" if a["is_planned"] else "Unplanned", f"{ph:.2f}", f"{ah:.2f}", a["remarks"] or "—"])
     writer.writerow(["TOTAL", "", "", "", f"{p_sum:.2f}", f"{a_sum:.2f}", ""])
-    
+
     buf = io.BytesIO(output.getvalue().encode('utf-8'))
     return StreamingResponse(buf, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="Week{week_number}_{month_year.replace(" ","_")}_Summary.csv"'})
 
 
-def export_monthly_pptx_service(user_id, user_name, year):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    rows = get_monthly_summary(cursor, user_id, year)
-    cursor.close()
-    db.close()
-    
+def export_monthly_pptx_service(db: Session, user_id, user_name, year):
+    rows = get_monthly_summary(db, user_id, year)
+
     months_present = sorted(set(r["month_num"] for r in rows))
     month_names_map = {r["month_num"]: r["month_name"][:3] for r in rows}
-    
+
     prs = Presentation()
     prs.slide_width = Inches(13.33)
     prs.slide_height = Inches(7.5)
@@ -291,7 +268,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
     ACCENT_ORANGE = RGBColor(238, 167, 48)
     HEADER_BLUE = RGBColor(31, 72, 161)
     BG_LIGHT = RGBColor(248, 249, 250)
-    
+
     def _title_slide():
         layout = prs.slide_layouts[6]
         slide = prs.slides.add_slide(layout)
@@ -311,7 +288,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
         p2.font.size = Pt(18)
         p2.font.color.rgb = ACCENT_ORANGE
         p2.font.bold = True
-    
+
     def _pivot_slide(title, pivot_data, row_label):
         layout = prs.slide_layouts[6]
         slide = prs.slides.add_slide(layout)
@@ -325,19 +302,19 @@ def export_monthly_pptx_service(user_id, user_name, year):
         p.font.size = Pt(18)
         p.font.bold = True
         p.font.color.rgb = PRIMARY_NAVY
-        
+
         # Build columns: row_label + per-month (planned, actual) pairs
         col_count = 1 + len(months_present) * 2
         row_keys = list(pivot_data.keys())
         row_count = len(row_keys) + 2  # +1 header +1 total
-        
+
         tbl_shape = slide.shapes.add_table(
             row_count, col_count,
             Inches(0.4), Inches(0.9),
             Inches(12.5), Inches(0.38 * row_count)
         )
         tbl = tbl_shape.table
-        
+
         # Header row 0: category/project then month names (spanning 2)
         tbl.cell(0, 0).text = row_label
         ci = 1
@@ -346,7 +323,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
             tbl.cell(0, ci).text = f"{mn:02d}_{mn_abbr} P"
             tbl.cell(0, ci + 1).text = f"{mn:02d}_{mn_abbr} A"
             ci += 2
-        
+
         # Style header
         for ci2 in range(col_count):
             cell = tbl.cell(0, ci2)
@@ -357,11 +334,11 @@ def export_monthly_pptx_service(user_id, user_name, year):
                     run.font.color.rgb = RGBColor(255, 255, 255)
                     run.font.bold = True
                     run.font.size = Pt(8)
-        
+
         # Data rows
         grand_p = {mn: 0.0 for mn in months_present}
         grand_a = {mn: 0.0 for mn in months_present}
-        
+
         for ri, key in enumerate(row_keys):
             tbl.cell(ri + 1, 0).text = key
             ci = 1
@@ -377,7 +354,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
                 for ci2 in range(col_count):
                     tbl.cell(ri + 1, ci2).fill.solid()
                     tbl.cell(ri + 1, ci2).fill.fore_color.rgb = BG_LIGHT
-        
+
         # Grand total row
         total_ri = len(row_keys) + 1
         tbl.cell(total_ri, 0).text = "Grand Total"
@@ -394,7 +371,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
                     run.font.color.rgb = RGBColor(255, 255, 255)
                     run.font.bold = True
                     run.font.size = Pt(9)
-        
+
         # Style all data cells font
         for ri2 in range(1, total_ri):
             for ci2 in range(col_count):
@@ -404,9 +381,9 @@ def export_monthly_pptx_service(user_id, user_name, year):
                         if ci2 == 0:
                             run.font.bold = True
                             run.font.color.rgb = PRIMARY_NAVY
-    
+
     _title_slide()
-    
+
     # Build pivot dicts
     cat_pivot = {}
     proj_pivot = {}
@@ -428,7 +405,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
         cat_pivot[cat][mn]["actual"] += ah
         proj_pivot[proj][mn]["planned"] += ph
         proj_pivot[proj][mn]["actual"] += ah
-    
+
     _pivot_slide(
         f"Summary of Monthly Productivity Report — {year} (By Category)",
         cat_pivot, "Category"
@@ -437,7 +414,7 @@ def export_monthly_pptx_service(user_id, user_name, year):
         f"Summary of Monthly Productivity Report — {year} (By Project)",
         proj_pivot, "Project"
     )
-    
+
     buf = io.BytesIO()
     prs.save(buf)
     buf.seek(0)
@@ -448,20 +425,15 @@ def export_monthly_pptx_service(user_id, user_name, year):
     )
 
 
-def export_monthly_csv_service(user_id, year):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    rows = get_monthly_summary(cursor, user_id, year)
-    cursor.close()
-    db.close()
-    
+def export_monthly_csv_service(db: Session, user_id, year):
+    rows = get_monthly_summary(db, user_id, year)
+
     months_present = sorted(set(r["month_num"] for r in rows))
     month_names_map = {r["month_num"]: r["month_name"] for r in rows}
-    
+
     output = io.StringIO()
     writer = csv.writer(output)
-    
+
     def write_pivot(title, pivot_data, row_label):
         writer.writerow([title])
         # Header
@@ -470,10 +442,10 @@ def export_monthly_csv_service(user_id, year):
             mn_name = month_names_map.get(mn, f"Month {mn}")
             header += [f"{mn:02d}_{mn_name[:3]} Planned", f"{mn:02d}_{mn_name[:3]} Actual"]
         writer.writerow(header)
-        
+
         grand_p = {mn: 0.0 for mn in months_present}
         grand_a = {mn: 0.0 for mn in months_present}
-        
+
         for key, month_data in pivot_data.items():
             row = [key]
             for mn in months_present:
@@ -483,13 +455,13 @@ def export_monthly_csv_service(user_id, year):
                 grand_a[mn] += ah
                 row += [f"{ph:.2f}" if ph > 0 else "", f"{ah:.2f}" if ah > 0 else ""]
             writer.writerow(row)
-        
+
         total_row = ["Grand Total"]
         for mn in months_present:
             total_row += [f"{grand_p[mn]:.2f}", f"{grand_a[mn]:.2f}"]
         writer.writerow(total_row)
         writer.writerow([])
-    
+
     # Build pivots
     cat_pivot = {}
     proj_pivot = {}
@@ -511,7 +483,7 @@ def export_monthly_csv_service(user_id, year):
         cat_pivot[cat][mn]["actual"] += ah
         proj_pivot[proj][mn]["planned"] += ph
         proj_pivot[proj][mn]["actual"] += ah
-    
+
     write_pivot(
         f"Summary of Monthly Productivity Report — {year} (By Category)",
         cat_pivot, "Category"
@@ -520,7 +492,7 @@ def export_monthly_csv_service(user_id, year):
         f"Summary of Monthly Productivity Report — {year} (By Project)",
         proj_pivot, "Project"
     )
-    
+
     buf = io.BytesIO(output.getvalue().encode("utf-8"))
     return StreamingResponse(
         buf, media_type="text/csv",

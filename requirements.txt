@@ -1,4 +1,9 @@
 fastapi
 uvicorn
+pydantic
+sqlalchemy
+pymysql
+python-dotenv
 firebase-admin
-mysql-connector-python
+python-pptx
+openpyxl

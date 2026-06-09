@@ -1,4 +1,5 @@
 from datetime import datetime
+from sqlalchemy.orm import Session
 from felco_api.repositories.activity_repository import (
     get_activity_count_today, get_activity_count_week, get_total_hours_week,
     get_most_productive_day_week, get_recent_activities
@@ -6,32 +7,25 @@ from felco_api.repositories.activity_repository import (
 from felco_api.repositories.dashboard_repository import get_monthly_summary, get_available_years
 from felco_api.utils.formatter import format_activity
 from felco_api.utils.date_utils import get_week_number
-from felco_api.core.database import get_db
 
 
-def get_dashboard_summary_service(user):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
+def get_dashboard_summary_service(db: Session, user):
     user_id = user["id"]
     today = datetime.now().date()
-    
     current_week = get_week_number(today)
-    
-    today_count = get_activity_count_today(cursor, user_id, today)
-    week_count = get_activity_count_week(cursor, user_id, current_week, today.year)
+
+    today_count = get_activity_count_today(db, user_id, today)
+    week_count = get_activity_count_week(db, user_id, current_week, today.year)
     last_week = current_week - 1
-    last_week_count = get_activity_count_week(cursor, user_id, last_week, today.year)
-    total_hours = get_total_hours_week(cursor, user_id, current_week, today.year)
-    productive_day = get_most_productive_day_week(cursor, user_id, current_week, today.year)
-    recent = get_recent_activities(cursor, user_id)
-    
-    cursor.close()
-    db.close()
-    
+    last_week_count = get_activity_count_week(db, user_id, last_week, today.year)
+    total_hours = get_total_hours_week(db, user_id, current_week, today.year)
+    productive_day = get_most_productive_day_week(db, user_id, current_week, today.year)
+    recent = get_recent_activities(db, user_id)
+
     week_change = round(
         ((week_count - last_week_count) / last_week_count) * 100
     ) if last_week_count > 0 else 0
-    
+
     return {
         "user": {"name": user["name"], "role": user["role"]},
         "stats": {
@@ -46,18 +40,12 @@ def get_dashboard_summary_service(user):
     }
 
 
-def get_monthly_summary_service(user_id, year):
-    db = get_db()
-    cursor = db.cursor(dictionary=True)
-    
-    rows = get_monthly_summary(cursor, user_id, year)
-    years = get_available_years(cursor, user_id)
-    
-    cursor.close()
-    db.close()
-    
+def get_monthly_summary_service(db: Session, user_id, year):
+    rows = get_monthly_summary(db, user_id, year)
+    years = get_available_years(db, user_id)
+
     months_present = sorted(set(r["month_num"] for r in rows))
-    
+
     category_data = {}
     for r in rows:
         cat = r["category"]
@@ -68,7 +56,7 @@ def get_monthly_summary_service(user_id, year):
             category_data[cat][mn] = {"planned": 0.0, "actual": 0.0}
         category_data[cat][mn]["planned"] += float(r["total_planned"])
         category_data[cat][mn]["actual"] += float(r["total_actual"])
-    
+
     project_data = {}
     for r in rows:
         proj = r["project"]
@@ -79,7 +67,7 @@ def get_monthly_summary_service(user_id, year):
             project_data[proj][mn] = {"planned": 0.0, "actual": 0.0}
         project_data[proj][mn]["planned"] += float(r["total_planned"])
         project_data[proj][mn]["actual"] += float(r["total_actual"])
-    
+
     return {
         "year": year,
         "available_years": years,

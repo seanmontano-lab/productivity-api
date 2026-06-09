@@ -3,11 +3,14 @@ import csv
 import traceback
 from datetime import datetime, timedelta
 from openpyxl import load_workbook
-from felco_api.core.database import get_db
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+from felco_api.core.security import get_user_from_db
+from felco_api.repositories.dashboard_repository import get_categories, get_all_projects, get_all_tasks
 from felco_api.utils.date_utils import get_week_number
 
 
-def import_csv_service(file, user_email, contents=None):
+def import_csv_service(db: Session, file, user_email, contents=None):
     FIXED_COLUMNS = [
         'Month', 'Week No', 'Planned Hours',
         'Actual Hours Consumed', 'Planned', 'Category',
@@ -16,38 +19,34 @@ def import_csv_service(file, user_email, contents=None):
         'Reason for Deviation (if any)',
         'Remarks (Optional)', 'Date Created'
     ]
-    
+
     try:
-        db = get_db()
-        cursor = db.cursor(dictionary=True)
-        
-        cursor.execute("SELECT * FROM pl_users WHERE email = %s AND is_active = TRUE", (user_email,))
-        user = cursor.fetchone()
-        
+        user = get_user_from_db(db, user_email)
+
         if contents is None:
             contents = file.read()
         now_dt = datetime.now()
         today = now_dt.date()
-        
+
         raw_rows = []
         filename = file.filename.lower()
-        
+
         # ── CSV ───────────────────────────────────────────
         if filename.endswith('.csv'):
             try:
                 text = contents.decode('utf-8-sig')
             except Exception:
                 text = contents.decode('utf-8')
-            
+
             lines = text.splitlines()
             header_idx = None
-            
+
             for idx, line in enumerate(lines):
                 low = line.lower()
                 if ('month' in low and 'week no' in low and 'planned hours' in low):
                     header_idx = idx
                     break
-            
+
             if header_idx is not None:
                 data_text = '\n'.join(lines[header_idx:])
                 reader = csv.DictReader(io.StringIO(data_text))
@@ -63,10 +62,10 @@ def import_csv_service(file, user_email, contents=None):
                     except Exception:
                         parts = line.split(',')
                     parts = [p.strip().strip('"') for p in parts]
-                    
+
                     if len(parts) < 4:
                         continue
-                    
+
                     first = parts[0].lower()
                     is_month = (
                         '_' in first or
@@ -75,22 +74,22 @@ def import_csv_service(file, user_email, contents=None):
                     )
                     if not is_month:
                         continue
-                    
+
                     row_dict = {}
                     for ci, col_name in enumerate(FIXED_COLUMNS):
                         row_dict[col_name] = parts[ci] if ci < len(parts) else ''
                     if any(v.strip() for v in row_dict.values()):
                         raw_rows.append(row_dict)
-        
+
         # ── XLSX / XLS ────────────────────────────────────
         elif filename.endswith(('.xlsx', '.xls')):
             try:
                 wb = load_workbook(io.BytesIO(contents), data_only=True)
                 ws = wb.active
-                
+
                 header_row_idx = None
                 headers = []
-                
+
                 # Scan first 20 rows for header
                 for r in range(1, 21):
                     row_vals = [
@@ -105,7 +104,7 @@ def import_csv_service(file, user_email, contents=None):
                             for cell in ws[r]
                         ]
                         break
-                
+
                 if header_row_idx:
                     # Has headers
                     for r in range(header_row_idx + 1, ws.max_row + 1):
@@ -137,7 +136,7 @@ def import_csv_service(file, user_email, contents=None):
                         if is_month:
                             data_start = r
                             break
-                    
+
                     for r in range(data_start, ws.max_row + 1):
                         row_data = {}
                         has_data = False
@@ -151,37 +150,30 @@ def import_csv_service(file, user_email, contents=None):
                                 has_data = True
                         if has_data:
                             raw_rows.append(row_data)
-            
+
             except Exception as e:
-                cursor.close()
-                db.close()
                 raise Exception(f"Failed to parse file: {str(e)}\n{traceback.format_exc()}")
         else:
-            cursor.close()
-            db.close()
             raise Exception("Only .csv, .xlsx, .xls supported.")
-        
+
         if not raw_rows:
-            cursor.close()
-            db.close()
             raise Exception("No data rows found in the file.")
-        
+
         # ── Pre-load lookups ──────────────────────────────
-        cursor.execute("SELECT id, category_title FROM pl_categories")
-        categories_db = cursor.fetchall()
-        
-        cursor.execute("SELECT id, project_title, category_id FROM pl_projects")
-        projects_db = cursor.fetchall()
-        
-        cursor.execute("SELECT id, task_title FROM pl_tasks")
-        tasks_db = cursor.fetchall()
-        
-        cursor.execute("SELECT id, project_om_title FROM pl_project_om")
-        project_oms_db = cursor.fetchall()
-        
-        cursor.execute("SELECT id, project_devi_title FROM pl_project_devi")
-        project_devis_db = cursor.fetchall()
-        
+        categories_db = get_categories(db)
+        projects_db = get_all_projects(db)
+        tasks_db = get_all_tasks(db)
+
+        project_oms_result = db.execute(
+            text("SELECT id, project_om_title FROM pl_project_om")
+        )
+        project_oms_db = [dict(row) for row in project_oms_result.mappings().fetchall()]
+
+        project_devis_result = db.execute(
+            text("SELECT id, project_devi_title FROM pl_project_devi")
+        )
+        project_devis_db = [dict(row) for row in project_devis_result.mappings().fetchall()]
+
         # ── Helper functions ──────────────────────────────
         def fuzzy_match(name, items, key):
             if not name:
@@ -207,12 +199,12 @@ def import_csv_service(file, user_email, contents=None):
                     best_score = ov
                     best_id = item['id']
             return best_id if best_score >= 1 else None
-        
+
         month_map = {
             'jan':1,'feb':2,'mar':3,'apr':4,'may':5,'jun':6,'jul':7,'aug':8,'sep':9,'oct':10,'nov':11,'dec':12,
             'january':1,'february':2,'march':3,'april':4,'june':6,'july':7,'august':8,'september':9,'october':10,'november':11,'december':12,
         }
-        
+
         def parse_month_col(val):
             if not val:
                 return None
@@ -230,7 +222,7 @@ def import_csv_service(file, user_email, contents=None):
             except Exception:
                 pass
             return month_map.get(val.lower()[:3])
-        
+
         def parse_week_col(val):
             if not val:
                 return None
@@ -239,7 +231,7 @@ def import_csv_service(file, user_email, contents=None):
                 return int(float(val))
             except Exception:
                 return None
-        
+
         def parse_float_col(val):
             if not val:
                 return 0.0
@@ -247,7 +239,7 @@ def import_csv_service(file, user_email, contents=None):
                 return float(str(val).replace(',', '').strip())
             except Exception:
                 return 0.0
-        
+
         def build_date(month_num, week_num, year=None):
             if not month_num:
                 return None
@@ -263,7 +255,7 @@ def import_csv_service(file, user_email, contents=None):
                 last = calendar.monthrange(yr, month_num)[1]
                 target = datetime(yr, month_num, last).date()
             return target
-        
+
         def get_col(row, *keys):
             for k in keys:
                 for col in row.keys():
@@ -271,27 +263,27 @@ def import_csv_service(file, user_email, contents=None):
                         v = row[col]
                         return (str(v).strip() if v else '')
             return ''
-        
+
         imported = skipped = 0
         errors = []
-        
+
         for i, row in enumerate(raw_rows, start=2):
             try:
                 # Skip empty rows
                 all_vals = [str(v).strip() for v in row.values()]
                 if not any(all_vals):
                     continue
-                
+
                 # ── Month + Week ──────────────────────
                 month_raw = get_col(row, 'month')
                 month_num = parse_month_col(month_raw)
                 week_raw = get_col(row, 'week no', 'week number', 'week')
                 week_num = parse_week_col(week_raw)
-                
+
                 # ── Date ─────────────────────────────
                 date_raw = get_col(row, 'date created', 'Date Created')
                 activity_date = None
-                
+
                 if date_raw and date_raw != str(today):
                     for fmt in [
                         '%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y',
@@ -303,27 +295,27 @@ def import_csv_service(file, user_email, contents=None):
                             break
                         except Exception:
                             continue
-                
+
                 # Build from Month + Week if no date
                 if not activity_date and month_num:
                     activity_date = build_date(month_num, week_num)
-                
+
                 if not activity_date:
                     activity_date = today
-                
+
                 week_num_db = get_week_number(activity_date)
-                
+
                 # ── Hours ─────────────────────────────
                 planned_hours = parse_float_col(get_col(row, 'planned hours', 'planned_hours', 'planned hrs'))
                 actual_raw = get_col(row, 'actual hours consumed', 'actual hours', 'actual_hours', 'actual hrs')
                 actual_hours = parse_float_col(actual_raw)
                 if actual_hours == 0.0:
                     actual_hours = None
-                
+
                 # ── Planned/Unplanned ─────────────────
                 planned_str = get_col(row, 'planned', 'status', 'planned/unplanned').lower().strip()
                 is_planned = 'unplanned' not in planned_str
-                
+
                 # ── Category ──────────────────────────
                 cat_name = get_col(row, 'category')
                 category_id = fuzzy_match(cat_name, categories_db, 'category_title')
@@ -331,7 +323,7 @@ def import_csv_service(file, user_email, contents=None):
                     errors.append(f"Row {i}: Category '{cat_name}' not found")
                     skipped += 1
                     continue
-                
+
                 # ── Project ───────────────────────────
                 proj_name = get_col(row, 'project')
                 cat_projects = [p for p in projects_db if p['category_id'] == category_id]
@@ -342,20 +334,20 @@ def import_csv_service(file, user_email, contents=None):
                     errors.append(f"Row {i}: Project '{proj_name}' not found")
                     skipped += 1
                     continue
-                
+
                 # ── Task ──────────────────────────────
                 task_name = get_col(row, 'activity/task', 'activity task', 'task', 'activity_task', 'task/activity')
-                
-                cursor.execute(
-                    """
-                    SELECT t.id, t.task_title
-                    FROM pl_tasks t
-                    JOIN pl_project_tasks pt ON t.id = pt.task_id
-                    WHERE pt.project_id = %s
-                    """,
-                    (project_id,)
+
+                project_tasks_result = db.execute(
+                    text("""
+                        SELECT t.id, t.task_title
+                        FROM pl_tasks t
+                        JOIN pl_project_tasks pt ON t.id = pt.task_id
+                        WHERE pt.project_id = :project_id
+                    """),
+                    {"project_id": project_id}
                 )
-                project_tasks = cursor.fetchall()
+                project_tasks = [dict(row) for row in project_tasks_result.mappings().fetchall()]
                 task_id = fuzzy_match(task_name, project_tasks, 'task_title')
                 if not task_id:
                     task_id = fuzzy_match(task_name, tasks_db, 'task_title')
@@ -363,46 +355,50 @@ def import_csv_service(file, user_email, contents=None):
                     errors.append(f"Row {i}: Task '{task_name}' not found")
                     skipped += 1
                     continue
-                
+
                 # ── Optional fields ───────────────────
                 om_name = get_col(row, 'project (for o&m)', 'project for o&m', 'o&m project', 'project_om', 'project (for om)')
                 project_om_id = fuzzy_match(om_name, project_oms_db, 'project_om_title') if om_name else None
-                
+
                 devi_name = get_col(row, 'reason for deviation (if any)', 'reason for deviation', 'deviation', 'reason_deviation')
                 project_devi_id = fuzzy_match(devi_name, project_devis_db, 'project_devi_title') if devi_name else None
-                
+
                 remarks = get_col(row, 'remarks (optional)', 'remarks') or None
-                
+
                 # ── INSERT ────────────────────────────
-                cursor.execute(
-                    """
-                    INSERT INTO pl_productivity_logs
-                      (user_id, category_id, project_id, task_id, is_planned, date,
-                       planned_hours, actual_hours, week_number, project_om_id,
-                       project_devi_id, remarks, created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    """,
-                    (user["id"], category_id, project_id, task_id, is_planned, activity_date,
-                     planned_hours, actual_hours, week_num_db, project_om_id, project_devi_id,
-                     remarks, now_dt)
+                db.execute(
+                    text("""
+                        INSERT INTO pl_productivity_logs
+                          (user_id, category_id, project_id, task_id, is_planned, date,
+                           planned_hours, actual_hours, week_number, project_om_id,
+                           project_devi_id, remarks, created_at)
+                        VALUES (:user_id, :category_id, :project_id, :task_id, :is_planned, :date,
+                                :planned_hours, :actual_hours, :week_number, :project_om_id,
+                                :project_devi_id, :remarks, :created_at)
+                    """),
+                    {
+                        "user_id": user["id"], "category_id": category_id, "project_id": project_id,
+                        "task_id": task_id, "is_planned": is_planned, "date": activity_date,
+                        "planned_hours": planned_hours, "actual_hours": actual_hours,
+                        "week_number": week_num_db, "project_om_id": project_om_id,
+                        "project_devi_id": project_devi_id, "remarks": remarks, "created_at": now_dt
+                    }
                 )
                 imported += 1
-            
+
             except Exception as e:
                 errors.append(f"Row {i}: {str(e)}")
                 skipped += 1
                 continue
-        
+
         db.commit()
-        cursor.close()
-        db.close()
-        
+
         return {
             "message": f"Import complete: {imported} imported, {skipped} skipped.",
             "imported": imported,
             "skipped": skipped,
             "errors": errors[:20],
         }
-    
+
     except Exception as e:
         raise Exception(f"Import failed: {str(e)}")

@@ -1,6 +1,8 @@
-from fastapi import HTTPException, Header
+from fastapi import HTTPException
 from typing import Optional
 from firebase_admin import auth
+from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 
 def verify_token(authorization: Optional[str]):
@@ -9,19 +11,18 @@ def verify_token(authorization: Optional[str]):
     id_token = authorization.split("Bearer ")[1]
     try:
         return auth.verify_id_token(id_token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid token.")
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=str(e))
 
 
-def get_user_from_db(cursor, email: str):
-    cursor.execute(
-        "SELECT * FROM pl_users WHERE email = %s AND is_active = TRUE",
-        (email,)
+def get_user_from_db(db: Session, email: str):
+    result = db.execute(
+        text("SELECT * FROM pl_users WHERE email = :email AND is_active = TRUE"),
+        {"email": email},
     )
-    user = cursor.fetchone()
+    user = result.mappings().fetchone()
     if not user:
         raise HTTPException(
-            status_code=403,
-            detail="Access denied. Contact your administrator."
+            status_code=403, detail="Access denied. Contact your administrator."
         )
-    return user
+    return dict(user)
